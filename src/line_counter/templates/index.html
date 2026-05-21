@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>line-counter</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    body { font-family: Menlo, monospace; margin: 0; background: #f5f5f5; color: #111; }
+    main { max-width: 1200px; margin: 0 auto; padding: 20px; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .panel { background: #fff; border: 1px solid #ddd; padding: 14px; border-radius: 8px; }
+    .wide { grid-column: 1 / -1; }
+    .hint { color: #666; font-size: 12px; margin: 6px 0 0; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    td, th { border-bottom: 1px solid #eee; padding: 6px; text-align: left; }
+    h1, h2 { margin: 0 0 10px 0; }
+    .muted { color: #555; font-size: 12px; }
+    .tooltip {
+      position: fixed;
+      z-index: 20;
+      display: none;
+      max-width: 340px;
+      background: rgba(255, 255, 255, 0.98);
+      border: 1px solid #ddd;
+      border-radius: 10px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+      padding: 10px 12px;
+      pointer-events: auto;
+    }
+    .tooltip strong { display: block; margin-bottom: 4px; }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="panel">
+      <h1>line-counter dashboard</h1>
+      <div class="muted">repo: {{ repo_root }}</div>
+      <div class="muted">branch history: {{ branch }}</div>
+      <div class="muted">source lines: {{ "{:,}".format(current_report.total_source_lines) }} | source files: {{ "{:,}".format(current_report.total_source_files) }}</div>
+    </div>
+    <div class="grid" style="margin-top: 16px;">
+      <div class="panel">
+        <h2>Source By Area</h2>
+        <canvas id="areaPie"></canvas>
+      </div>
+      <div class="panel">
+        <h2>Source By Language</h2>
+        <canvas id="languagePie"></canvas>
+      </div>
+      <div class="panel wide">
+        <h2>Total LOC Over Time</h2>
+        <canvas id="totalLine"></canvas>
+        <div class="hint">Hover the highlighted spikes to see a short explanation.</div>
+      </div>
+      <div class="panel">
+        <h2>Area Growth (Top)</h2>
+        <canvas id="areaGrowth"></canvas>
+      </div>
+      <div class="panel">
+        <h2>Language Growth (Top)</h2>
+        <canvas id="languageGrowth"></canvas>
+      </div>
+      <div class="panel wide">
+        <h2>Contributor Net LOC Growth (Top)</h2>
+        <canvas id="contribGrowth"></canvas>
+      </div>
+      <div class="panel">
+        <h2>Contributor Totals</h2>
+        <table>
+          <thead><tr><th>Contributor</th><th>Net LOC</th></tr></thead>
+          <tbody>
+            {% for contributor_name, contributor_lines in chart_payload.contributor_totals %}
+              <tr><td>{{ contributor_name }}</td><td>{{ "{:,}".format(contributor_lines) }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <div class="panel">
+        <h2>Current Area Table</h2>
+        <table>
+          <thead><tr><th>Area</th><th>Lines</th><th>Files</th></tr></thead>
+          <tbody>
+            {% for area in current_report.areas %}
+              <tr><td>{{ area.name }}</td><td>{{ "{:,}".format(area.lines) }}</td><td>{{ "{:,}".format(area.files) }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+  <div id="jumpTooltip" class="tooltip"></div>
+  <script>
+    const payload = {{ chart_payload | tojson }};
+    const spikeByIndex = new Map(payload.spike_points.map((item) => [item.point_index, item]));
+    const jumpTooltip = document.getElementById("jumpTooltip");
+
+    function makeLineSeries(seriesMap) {
+      const colors = ["#0b5","#e35","#05a","#a50","#950","#0a7","#777","#b40","#64a","#4b4"];
+      return Object.entries(seriesMap).map(([label, data], idx) => ({
+        label,
+        data,
+        borderColor: colors[idx % colors.length],
+        backgroundColor: colors[idx % colors.length],
+        fill: false,
+        tension: 0.1,
+      }));
+    }
+
+    function buildPointRadius(context) {
+      return spikeByIndex.has(context.dataIndex) ? 5 : 0;
+    }
+
+    function buildPointHoverRadius(context) {
+      return spikeByIndex.has(context.dataIndex) ? 8 : 4;
+    }
+
+    function showJumpTooltip(context) {
+      const point = spikeByIndex.get(context.dataIndex);
+      if (!point) {
+        jumpTooltip.style.display = "none";
+        return;
+      }
+      const delta = point.delta.toLocaleString();
+      jumpTooltip.innerHTML = `
+        <strong>${delta} LOC spike</strong>
+        <div>Large mainline change on this point in history.</div>
+      `;
+      const rect = context.tooltip.chart.canvas.getBoundingClientRect();
+      jumpTooltip.style.left = `${Math.min(window.innerWidth - 360, rect.left + context.tooltip.caretX + 14)}px`;
+      jumpTooltip.style.top = `${Math.min(window.innerHeight - 180, rect.top + context.tooltip.caretY + 14)}px`;
+      jumpTooltip.style.display = "block";
+    }
+
+    new Chart(document.getElementById("areaPie"), {
+      type: "pie",
+      data: { labels: payload.area_labels, datasets: [{ data: payload.area_values }] },
+    });
+
+    new Chart(document.getElementById("languagePie"), {
+      type: "pie",
+      data: { labels: payload.language_labels, datasets: [{ data: payload.language_values }] },
+    });
+
+    new Chart(document.getElementById("totalLine"), {
+      type: "line",
+      data: {
+        labels: payload.history_dates,
+        datasets: [{ label: "total loc", data: payload.history_totals, borderColor: "#05a", fill: false, tension: 0.1, pointRadius: buildPointRadius, pointHoverRadius: buildPointHoverRadius, pointBackgroundColor: "#e35", pointBorderColor: "#e35" }],
+      },
+      options: {
+        interaction: { mode: "nearest", intersect: true },
+        plugins: {
+          tooltip: {
+            enabled: false,
+            external: (context) => {
+              const tooltip = context.tooltip;
+              if (!tooltip || tooltip.opacity === 0) {
+                jumpTooltip.style.display = "none";
+                return;
+              }
+              const dataIndex = tooltip.dataPoints?.[0]?.dataIndex;
+              if (dataIndex === undefined || !spikeByIndex.has(dataIndex)) {
+                jumpTooltip.style.display = "none";
+                return;
+              }
+              showJumpTooltip({ dataIndex, tooltip });
+            },
+          },
+        },
+      },
+    });
+
+    new Chart(document.getElementById("areaGrowth"), {
+      type: "line",
+      data: { labels: payload.history_dates, datasets: makeLineSeries(payload.area_series) },
+    });
+
+    new Chart(document.getElementById("languageGrowth"), {
+      type: "line",
+      data: { labels: payload.history_dates, datasets: makeLineSeries(payload.language_series) },
+    });
+
+    new Chart(document.getElementById("contribGrowth"), {
+      type: "line",
+      data: { labels: payload.history_dates, datasets: makeLineSeries(payload.contributor_series) },
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,18 @@
+[project]
+name = "line-counter"
+version = "0.1.0"
+description = "Codebase line counter with visuals and git history growth analysis"
+readme = "README.md"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+  "fastapi>=0.115.0",
+  "jinja2>=3.1.0",
+  "uvicorn>=0.30.0",
+]
+
+[project.scripts]
+line-counter = "line_counter.main:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
